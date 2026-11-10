@@ -1,82 +1,70 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 // SPDX-FileCopyrightText: 2026 Harald Sitter <sitter@kde.org>
 
-//! Helper for the KDE Linux /etc mount-stack (`.mstack`) migration process.
+//! Shared logic for the `etc-mstack` and `etc-mstack-prepare` binaries: the
+//! KDE Linux /etc mount-stack (`.mstack`) migration process.
 //!
-//! `etc-mstack` only does anything in the initrd (i.e. when
-//! /etc/initrd-release exists); anywhere else it exits silently with code 1.
-//! In the initrd it runs the process: if no mstacks are available in
-//! the versioned directory, snapshot /sysroot/etc to /sysroot/.etc.$EPOCH,
-//! build the IMAGE_VERSION.mstack as a btrfs subvolume, mount it temporarily
-//! via `systemd-mstack --mount` and copy the differing files of /sysroot/etc
-//! into it (the original files are kept); otherwise forward-snapshot an older
-//! mstack version to the current IMAGE_VERSION.mstack. If anything fails after
-//! the current mstack was created it is thrown away again, so no half-composed
-//! mstacks linger. Afterwards the current IMAGE_VERSION is written to
-//! /sysroot/var/lib/kde-linux/last-image-version.
-//! systemd-vpick (`--suffix .mstack --print=version`) resolves the latest
-//! mstack version in the versioned directory.
+//! `etc-mstack` (only active in the initrd, i.e. when /etc/initrd-release
+//! exists) runs the process: if no mstacks are available in the versioned
+//! directory, snapshot /sysroot/etc to /sysroot/.etc.$EPOCH, build the
+//! IMAGE_VERSION.mstack as a btrfs subvolume, mount it temporarily via
+//! `systemd-mstack --mount` and copy the differing files of /sysroot/etc into
+//! it (the original files are kept); otherwise forward-snapshot the origin
+//! mstack (the version recorded by `etc-mstack-prepare` in the origin-for
+//! file, or the latest available one) to the current IMAGE_VERSION.mstack. If
+//! anything fails after the current mstack was created it is thrown away
+//! again, so no half-composed mstacks linger. Afterwards the current
+//! IMAGE_VERSION is written to /sysroot/var/lib/kde-linux/last-image-version.
+//! systemd-vpick resolves versioned entries in the versioned directory.
 //!
 //! System locations can be overridden for testing via the environment:
 //! ETC_MSTACK_SYSROOT (default /sysroot), ETC_MSTACK_FACTORY_ETC (default
 //! /sysusr/usr/share/factory/etc), ETC_MSTACK_OS_RELEASE (default
-//! /usr/lib/os-release), ETC_MSTACK_INITRD_RELEASE (default /etc/initrd-release).
+//! /usr/lib/os-release), ETC_MSTACK_INITRD_RELEASE (default /etc/initrd-release),
+//! ETC_MSTACK_BOOTED_OS_RELEASE (default /usr/lib/os-release).
 
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{self, Command, ExitCode};
+use std::process::{self, Command};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Default target of the `layer@0` symlink (the factory /etc).
-const DEFAULT_FACTORY_ETC: &str = "/sysusr/usr/share/factory/etc";
+pub const DEFAULT_FACTORY_ETC: &str = "/sysusr/usr/share/factory/etc";
 
-const MSTACK_SUFFIX: &str = ".mstack";
+pub const MSTACK_SUFFIX: &str = ".mstack";
 
 /// Marker files that must never be copied into a stack during migration.
-const NEVER_COPY: [&str; 2] = [".etc-factory.json", ".updated"];
+pub const NEVER_COPY: [&str; 2] = [".etc-factory.json", ".updated"];
 
-fn sysroot() -> PathBuf {
+pub fn sysroot() -> PathBuf {
     PathBuf::from(env::var("ETC_MSTACK_SYSROOT").unwrap_or_else(|_| "/sysroot".to_string()))
 }
 
-fn sysroot_etc() -> PathBuf {
+pub fn sysroot_etc() -> PathBuf {
     sysroot().join("etc")
 }
 
-fn mstack_v_dir() -> PathBuf {
+pub fn mstack_v_dir() -> PathBuf {
     sysroot().join("system/etc.mstack.v")
 }
 
-fn last_image_version_file() -> PathBuf {
+pub fn last_image_version_file() -> PathBuf {
     sysroot().join("var/lib/kde-linux/last-image-version")
 }
 
-fn factory_etc() -> String {
+pub fn factory_etc() -> String {
     env::var("ETC_MSTACK_FACTORY_ETC").unwrap_or_else(|_| DEFAULT_FACTORY_ETC.to_string())
 }
 
-fn usage() -> String {
-    let prog = env::args()
-        .next()
-        .unwrap_or_else(|| "etc-mstack".to_string());
-    format!(
-        "Usage:\n\
-         \x20 {prog}\n\
-         \n\
-         Migrates /sysroot/etc into the current IMAGE_VERSION.mstack,\n\
-         or forward-snapshots an older mstack version."
-    )
-}
-
-fn path_string(path: &Path) -> Result<String, String> {
+pub fn path_string(path: &Path) -> Result<String, String> {
     path.to_str()
         .map(str::to_string)
         .ok_or_else(|| format!("non-UTF-8 path {path:?}"))
 }
 
 /// Make sure the stack directory, a `layer@0` and the `rw/` layer exist.
-fn ensure_setup(stack: &Path) -> Result<(), String> {
+pub fn ensure_setup(stack: &Path) -> Result<(), String> {
     fs::create_dir_all(stack).map_err(|e| format!("{}: {e}", stack.display()))?;
     let has_layer = fs::read_dir(stack)
         .map_err(|e| format!("{}: {e}", stack.display()))?
@@ -96,7 +84,7 @@ fn ensure_setup(stack: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn run_cmd(program: &str, args: &[String]) -> Result<(), String> {
+pub fn run_cmd(program: &str, args: &[String]) -> Result<(), String> {
     let status = Command::new(program)
         .args(args)
         .status()
@@ -107,7 +95,7 @@ fn run_cmd(program: &str, args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn parse_image_version(content: &str) -> Option<String> {
+pub fn parse_image_version(content: &str) -> Option<String> {
     content.lines().find_map(|line| {
         let value = line
             .strip_prefix("IMAGE_VERSION=")?
@@ -118,7 +106,7 @@ fn parse_image_version(content: &str) -> Option<String> {
 }
 
 /// Current IMAGE_VERSION from os-release.
-fn image_version() -> Result<String, String> {
+pub fn image_version() -> Result<String, String> {
     let primary = env::var("ETC_MSTACK_OS_RELEASE").map(PathBuf::from);
     let candidates = [
         primary.unwrap_or_else(|_| PathBuf::from("/usr/lib/os-release")),
@@ -134,12 +122,12 @@ fn image_version() -> Result<String, String> {
     Err("no IMAGE_VERSION found in os-release".to_string())
 }
 
-fn stack_dir_for(version: &str) -> PathBuf {
+pub fn stack_dir_for(version: &str) -> PathBuf {
     mstack_v_dir().join(format!("etc_{version}{MSTACK_SUFFIX}"))
 }
 
 /// Parse the output of `systemd-vpick --print=version`: just the version.
-fn parse_vpick_version(output: &str) -> Option<String> {
+pub fn parse_vpick_version(output: &str) -> Option<String> {
     let version = output.trim();
     (!version.is_empty()).then(|| version.to_string())
 }
@@ -147,7 +135,7 @@ fn parse_vpick_version(output: &str) -> Option<String> {
 /// Latest mstack version in the versioned directory, resolved via
 /// `systemd-vpick --suffix .mstack --print=version`. None when there are no
 /// stacks.
-fn vpick_latest_version() -> Result<Option<String>, String> {
+pub fn vpick_latest_version() -> Result<Option<String>, String> {
     let output = Command::new("systemd-vpick")
         .arg(format!("--suffix={MSTACK_SUFFIX}"))
         .arg("--print=version")
@@ -162,9 +150,44 @@ fn vpick_latest_version() -> Result<Option<String>, String> {
     Ok(parse_vpick_version(&stdout))
 }
 
+/// Origin version for `target` as recorded by etc-mstack-prepare: the
+/// IMAGE_VERSION inside the origin-for file, located via
+/// `systemd-vpick --print=path --basename=origin-for -V <target> --suffix=.os-release`.
+/// None when there is no origin-for file for `target`.
+pub fn origin_for_version(target: &str) -> Result<Option<String>, String> {
+    let output = Command::new("systemd-vpick")
+        .arg("--print=path")
+        .arg("--basename=origin-for")
+        .arg("-V")
+        .arg(target)
+        .arg("--suffix=.os-release")
+        .arg(mstack_v_dir())
+        .output()
+        .map_err(|e| format!("failed to execute systemd-vpick: {e}"))?;
+    if !output.status.success() {
+        return Ok(None);
+    }
+    let stdout = String::from_utf8(output.stdout).map_err(|e| e.to_string())?;
+    let path = stdout.trim().trim_end_matches('/');
+    if path.is_empty() {
+        return Ok(None);
+    }
+    let content = fs::read_to_string(path)
+        .map_err(|e| format!("failed to read origin-for file {path}: {e}"))?;
+    Ok(parse_image_version(&content))
+}
+
+/// The currently booted image's os-release. Overridable for testing.
+pub fn booted_os_release() -> PathBuf {
+    PathBuf::from(
+        env::var("ETC_MSTACK_BOOTED_OS_RELEASE")
+            .unwrap_or_else(|_| "/usr/lib/os-release".to_string()),
+    )
+}
+
 /// Make sure `stack` exists as a btrfs subvolume. An existing stack is always
 /// assumed to be a subvolume already.
-fn ensure_subvolume(stack: &Path) -> Result<(), String> {
+pub fn ensure_subvolume(stack: &Path) -> Result<(), String> {
     if let Some(parent) = stack.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }
@@ -181,7 +204,7 @@ fn ensure_subvolume(stack: &Path) -> Result<(), String> {
     )
 }
 
-fn sha256(path: &Path) -> Result<String, String> {
+pub fn sha256(path: &Path) -> Result<String, String> {
     let output = Command::new("sha256sum")
         .arg(path)
         .output()
@@ -197,7 +220,7 @@ fn sha256(path: &Path) -> Result<String, String> {
     Ok(stdout.split_whitespace().next().unwrap_or("").to_string())
 }
 
-fn remove_path(path: &Path) -> Result<(), String> {
+pub fn remove_path(path: &Path) -> Result<(), String> {
     let meta = fs::symlink_metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
     if meta.is_dir() {
         fs::remove_dir_all(path).map_err(|e| format!("{}: {e}", path.display()))
@@ -209,7 +232,7 @@ fn remove_path(path: &Path) -> Result<(), String> {
 /// Copy every file of `dir` (a subtree of `src_root`) that is missing or
 /// differs (sha256) in the mounted stack at `mnt` into the stack. The original
 /// files in the source are kept. Marker files in NEVER_COPY are never copied.
-fn sync_into_stack(src_root: &Path, dir: &Path, mnt: &Path) -> Result<(), String> {
+pub fn sync_into_stack(src_root: &Path, dir: &Path, mnt: &Path) -> Result<(), String> {
     for entry in fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
         let entry = entry.map_err(|e| format!("{}: {e}", dir.display()))?;
         let path = entry.path();
@@ -271,7 +294,7 @@ fn sync_into_stack(src_root: &Path, dir: &Path, mnt: &Path) -> Result<(), String
 
 /// Run `f`; if it fails, throw away the (possibly half-composed) mstack at
 /// `stack` so no half-composed mstacks linger, and return the original error.
-fn or_discard<T>(stack: &Path, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+pub fn or_discard<T>(stack: &Path, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
     match f() {
         Ok(value) => Ok(value),
         Err(e) => {
@@ -296,7 +319,7 @@ fn or_discard<T>(stack: &Path, f: impl FnOnce() -> Result<T, String>) -> Result<
 /// current IMAGE_VERSION.mstack as a btrfs subvolume, mount it temporarily and
 /// copy the differing files of /sysroot/etc into it (originals are kept). If
 /// anything fails after the stack was created it is thrown away again.
-fn migrate(version: &str) -> Result<(), String> {
+pub fn migrate(version: &str) -> Result<(), String> {
     let etc = sysroot_etc();
     let epoch = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -343,29 +366,32 @@ fn migrate(version: &str) -> Result<(), String> {
 }
 
 /// Forwarding snapshot: mstacks are available. Snapshot the origin mstack
-/// (from last-image-version, or the latest one found via systemd-vpick) to
-/// the current IMAGE_VERSION.mstack.
-fn forward(version: &str, latest: Option<&str>) -> Result<(), String> {
+/// (the version recorded in the origin-for file for the current version, or
+/// the latest one found via systemd-vpick when that is missing) to the
+/// current IMAGE_VERSION.mstack.
+pub fn forward(version: &str, latest: Option<&str>) -> Result<(), String> {
     let current = stack_dir_for(version);
 
-    let origin: Option<String> = match fs::read_to_string(last_image_version_file()) {
-        Ok(content) => {
-            let trimmed = content.trim();
-            (!trimmed.is_empty()).then(|| trimmed.to_string())
+    let origin: Option<String> = match origin_for_version(version)? {
+        Some(origin) => Some(origin),
+        None => {
+            eprintln!(
+                "etc-mstack: warning: no origin-for file for version {version}, using the latest mstack version available"
+            );
+            latest
+                .filter(|latest| *latest != version)
+                .map(str::to_string)
         }
-        Err(_) => latest
-            .filter(|latest| *latest != version)
-            .map(str::to_string),
     };
     let Some(origin) = origin else {
-        println!("no last-image-version and no older mstack versions: nothing to do");
+        println!("no origin-for file and no older mstack versions: nothing to do");
         return Ok(());
     };
 
     let origin_stack = stack_dir_for(&origin);
     if !origin_stack.exists() {
         return Err(format!(
-            "origin stack {} does not exist (last-image-version says {origin})",
+            "origin stack {} does not exist (origin-for says {origin})",
             origin_stack.display()
         ));
     }
@@ -397,7 +423,7 @@ fn forward(version: &str, latest: Option<&str>) -> Result<(), String> {
 
 /// Write the current image version as the last-image-version marker, no
 /// matter which path (migration, forwarding, no-op) was taken.
-fn write_last_image_version(version: &str) -> Result<(), String> {
+pub fn write_last_image_version(version: &str) -> Result<(), String> {
     let file = last_image_version_file();
     if let Some(parent) = file.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
@@ -407,7 +433,7 @@ fn write_last_image_version(version: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn process() -> Result<(), String> {
+pub fn process() -> Result<(), String> {
     let version = image_version()?;
     let latest = vpick_latest_version()?;
     if latest.is_some() {
@@ -416,43 +442,6 @@ fn process() -> Result<(), String> {
         migrate(&version)?;
     }
     write_last_image_version(&version)
-}
-
-fn run() -> Result<(), String> {
-    for arg in env::args().skip(1) {
-        match arg.as_str() {
-            "-h" | "--help" => {
-                print!("{}", usage());
-                return Ok(());
-            }
-            _ if arg.starts_with('-') && arg.len() > 1 => {
-                return Err(format!("unknown option: {arg}\n{}", usage()));
-            }
-            _ => return Err(usage()),
-        }
-    }
-    process()
-}
-
-/// Marker file that only exists in the initrd. Overridable for testing.
-fn initrd_release() -> PathBuf {
-    PathBuf::from(
-        env::var("ETC_MSTACK_INITRD_RELEASE").unwrap_or_else(|_| "/etc/initrd-release".to_string()),
-    )
-}
-
-fn main() -> ExitCode {
-    // This only runs in the initrd. Anywhere else: no-op, exit quietly with 1.
-    if !initrd_release().exists() {
-        return ExitCode::FAILURE;
-    }
-    match run() {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
-            eprintln!("etc-mstack: {e}");
-            ExitCode::FAILURE
-        }
-    }
 }
 
 #[cfg(test)]

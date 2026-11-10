@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# SPDX-FileCopyrightText: 2026 Harald Sitter <sitter@kde.org>
+
+[package]
+name = "etc-mstack"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL"
+description = "Migrates /sysroot/etc into the versioned /etc mount-stack (.mstack) in the initrd"
+
+[dependencies]
+etc-mstack-common = { path = "../common" }

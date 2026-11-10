@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# SPDX-FileCopyrightText: 2026 Harald Sitter <sitter@kde.org>
+
+[package]
+name = "etc-mstack-prepare"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL"
+description = "sysupdate notify hook: records the booted image as the etc origin for an updated target version"
+
+[dependencies]
+etc-mstack-common = { path = "../common" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+smol = "2"
+zlink = { version = "0.7.1", default-features = false, features = ["smol", "service", "tracing"] }
