@@ -3,7 +3,9 @@
 
 //! Helper for the KDE Linux /etc mount-stack (`.mstack`) migration process.
 //!
-//! `etc-mstack` runs the process: if no mstacks are available in
+//! `etc-mstack` only does anything in the initrd (i.e. when
+//! /etc/initrd-release exists); anywhere else it exits silently with code 1.
+//! In the initrd it runs the process: if no mstacks are available in
 //! the versioned directory, snapshot /sysroot/etc to /sysroot/.etc.$EPOCH,
 //! build the IMAGE_VERSION.mstack as a btrfs subvolume, mount it temporarily
 //! via `systemd-mstack --mount` and copy the differing files of /sysroot/etc
@@ -18,7 +20,7 @@
 //! System locations can be overridden for testing via the environment:
 //! ETC_MSTACK_SYSROOT (default /sysroot), ETC_MSTACK_FACTORY_ETC (default
 //! /sysusr/usr/share/factory/etc), ETC_MSTACK_OS_RELEASE (default
-//! /usr/lib/os-release).
+//! /usr/lib/os-release), ETC_MSTACK_INITRD_RELEASE (default /etc/initrd-release).
 
 use std::env;
 use std::fs;
@@ -432,7 +434,18 @@ fn run() -> Result<(), String> {
     process()
 }
 
+/// Marker file that only exists in the initrd. Overridable for testing.
+fn initrd_release() -> PathBuf {
+    PathBuf::from(
+        env::var("ETC_MSTACK_INITRD_RELEASE").unwrap_or_else(|_| "/etc/initrd-release".to_string()),
+    )
+}
+
 fn main() -> ExitCode {
+    // This only runs in the initrd. Anywhere else: no-op, exit quietly with 1.
+    if !initrd_release().exists() {
+        return ExitCode::FAILURE;
+    }
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
