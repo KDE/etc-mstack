@@ -8,8 +8,10 @@
 //! build the IMAGE_VERSION.mstack as a btrfs subvolume, mount it temporarily
 //! via `systemd-mstack --mount` and copy the differing files of /sysroot/etc
 //! into it (the original files are kept); otherwise forward-snapshot an older
-//! mstack version to the current IMAGE_VERSION.mstack. Afterwards the current
-//! IMAGE_VERSION is written to /sysroot/var/lib/kde-linux/last-image-version.
+//! mstack version to the current IMAGE_VERSION.mstack. If anything fails after
+//! the current mstack was created it is thrown away again, so no half-composed
+//! mstacks linger. Afterwards the current IMAGE_VERSION is written to
+//! /sysroot/var/lib/kde-linux/last-image-version.
 //! systemd-vpick (`--suffix .mstack --print=version`) resolves the latest
 //! mstack version in the versioned directory.
 //!
@@ -265,9 +267,33 @@ fn sync_into_stack(src_root: &Path, dir: &Path, mnt: &Path) -> Result<(), String
     Ok(())
 }
 
+/// Run `f`; if it fails, throw away the (possibly half-composed) mstack at
+/// `stack` so no half-composed mstacks linger, and return the original error.
+fn or_discard<T>(stack: &Path, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    match f() {
+        Ok(value) => Ok(value),
+        Err(e) => {
+            let discard = path_string(stack).and_then(|stack| {
+                run_cmd(
+                    "btrfs",
+                    &["subvolume".to_string(), "delete".to_string(), stack],
+                )
+            });
+            match discard {
+                Ok(()) => Err(format!("{e}; discarded half-composed {}", stack.display())),
+                Err(d) => Err(format!(
+                    "{e}; additionally failed to discard {}: {d}",
+                    stack.display()
+                )),
+            }
+        }
+    }
+}
+
 /// Migration: no mstacks available. Snapshot /sysroot/etc aside, build the
 /// current IMAGE_VERSION.mstack as a btrfs subvolume, mount it temporarily and
-/// copy the differing files of /sysroot/etc into it (originals are kept).
+/// copy the differing files of /sysroot/etc into it (originals are kept). If
+/// anything fails after the stack was created it is thrown away again.
 fn migrate(version: &str) -> Result<(), String> {
     let etc = sysroot_etc();
     let epoch = SystemTime::now()
@@ -287,27 +313,29 @@ fn migrate(version: &str) -> Result<(), String> {
 
     let stack = stack_dir_for(version);
     ensure_subvolume(&stack)?;
-    ensure_setup(&stack)?;
+    or_discard(&stack, || {
+        ensure_setup(&stack)?;
 
-    let tmp = env::temp_dir().join(format!("etc-mstack-migrate-{}", process::id()));
-    run_cmd(
-        "systemd-mstack",
-        &[
-            "--mount".to_string(),
-            "--mkdir".to_string(),
-            path_string(&stack)?,
-            path_string(&tmp)?,
-        ],
-    )?;
+        let tmp = env::temp_dir().join(format!("etc-mstack-migrate-{}", process::id()));
+        run_cmd(
+            "systemd-mstack",
+            &[
+                "--mount".to_string(),
+                "--mkdir".to_string(),
+                path_string(&stack)?,
+                path_string(&tmp)?,
+            ],
+        )?;
 
-    let result = sync_into_stack(&etc, &etc, &tmp);
-    let umount = run_cmd(
-        "systemd-mstack",
-        &["--umount".to_string(), path_string(&tmp)?],
-    );
-    let _ = fs::remove_dir_all(&tmp);
-    result?;
-    umount?;
+        let result = sync_into_stack(&etc, &etc, &tmp);
+        let umount = run_cmd(
+            "systemd-mstack",
+            &["--umount".to_string(), path_string(&tmp)?],
+        );
+        let _ = fs::remove_dir_all(&tmp);
+        result?;
+        umount
+    })?;
     println!("migrated {} into {}", etc.display(), stack.display());
     Ok(())
 }
@@ -344,16 +372,19 @@ fn forward(version: &str, latest: Option<&str>) -> Result<(), String> {
         println!("{} already exists, not overwriting", current.display());
         return Ok(());
     }
-    run_cmd(
-        "btrfs",
-        &[
-            "subvolume".to_string(),
-            "snapshot".to_string(),
-            path_string(&origin_stack)?,
-            path_string(&current)?,
-        ],
-    )?;
-    ensure_setup(&current)?;
+    or_discard(&current, || {
+        run_cmd(
+            "btrfs",
+            &[
+                "subvolume".to_string(),
+                "snapshot".to_string(),
+                path_string(&origin_stack)?,
+                path_string(&current)?,
+            ],
+        )?;
+        ensure_setup(&current)?;
+        Ok(())
+    })?;
     println!(
         "forwarded snapshot {} -> {}",
         origin_stack.display(),
