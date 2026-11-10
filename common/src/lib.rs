@@ -18,8 +18,9 @@
 //! systemd-vpick resolves versioned entries in the versioned directory.
 //!
 //! System locations can be overridden for testing via the environment:
-//! ETC_MSTACK_SYSROOT (default /sysroot), ETC_MSTACK_FACTORY_ETC (default
-//! /sysusr/usr/share/factory/etc), ETC_MSTACK_OS_RELEASE (default
+//! ETC_MSTACK_SYSROOT (default /sysroot for the initrd tool, / for
+//! etc-mstack-prepare which runs in the real system), ETC_MSTACK_FACTORY_ETC
+//! (default /sysusr/usr/share/factory/etc), ETC_MSTACK_OS_RELEASE (default
 //! /usr/lib/os-release), ETC_MSTACK_INITRD_RELEASE (default /etc/initrd-release),
 //! ETC_MSTACK_BOOTED_OS_RELEASE (default /usr/lib/os-release).
 
@@ -37,16 +38,28 @@ pub const MSTACK_SUFFIX: &str = ".mstack";
 /// Marker files that must never be copied into a stack during migration.
 pub const NEVER_COPY: [&str; 2] = [".etc-factory.json", ".updated"];
 
+/// The root system paths are resolved against: ETC_MSTACK_SYSROOT if set,
+/// otherwise `default` ("/sysroot" for tools running in the initrd, "/" for
+/// tools running in the real system).
+pub fn root_with_default(default: &str) -> PathBuf {
+    PathBuf::from(env::var("ETC_MSTACK_SYSROOT").unwrap_or_else(|_| default.to_string()))
+}
+
 pub fn sysroot() -> PathBuf {
-    PathBuf::from(env::var("ETC_MSTACK_SYSROOT").unwrap_or_else(|_| "/sysroot".to_string()))
+    root_with_default("/sysroot")
 }
 
 pub fn sysroot_etc() -> PathBuf {
     sysroot().join("etc")
 }
 
+/// The versioned mstack directory below `root` (`<root>/system/etc.mstack.v`).
+pub fn mstack_v_dir_in(root: &Path) -> PathBuf {
+    root.join("system/etc.mstack.v")
+}
+
 pub fn mstack_v_dir() -> PathBuf {
-    sysroot().join("system/etc.mstack.v")
+    mstack_v_dir_in(&sysroot())
 }
 
 pub fn last_image_version_file() -> PathBuf {
@@ -457,6 +470,18 @@ mod tests {
         );
         assert_eq!(parse_vpick_version("\n"), None);
         assert_eq!(parse_vpick_version(""), None);
+    }
+
+    #[test]
+    fn mstack_v_dir_paths() {
+        assert_eq!(
+            mstack_v_dir_in(Path::new("/")),
+            PathBuf::from("/system/etc.mstack.v")
+        );
+        assert_eq!(
+            mstack_v_dir_in(Path::new("/sysroot")),
+            PathBuf::from("/sysroot/system/etc.mstack.v")
+        );
     }
 
     #[test]

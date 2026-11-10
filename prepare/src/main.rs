@@ -6,11 +6,12 @@
 //! After a successful sysupdate run, systemd invokes
 //! `io.systemd.SysUpdate.Notify.OnCompletedUpdate` on every varlink socket in
 //! /run/systemd/sysupdate/notify/ (systemd commit
-//! d36bdc946738d0ac3bf059f9f3ef604820f2d461). This hook copies the currently
-//! booted /usr/lib/os-release into
-//! <sysroot>/system/etc.mstack.v/origin-for_<version>.os-release, recording
-//! which image version the /etc mstack should be based on when the updated
-//! image boots (etc-mstack looks that file up via systemd-vpick).
+//! d36bdc946738d0ac3bf059f9f3ef604820f2d461). This hook runs in the real
+//! system (after the initrd), so it copies the currently booted
+//! /usr/lib/os-release into /system/etc.mstack.v/origin-for_<version>.os-release,
+//! recording which image version the /etc mstack should be based on when the
+//! updated image boots (etc-mstack looks that file up via systemd-vpick under
+//! /sysroot).
 //!
 //! The service is socket-activated with the varlink socket on stdin/stdout
 //! (see etc-mstack-prepare.socket/.service), so all logging goes to stderr.
@@ -26,7 +27,7 @@ use std::os::unix::fs::FileTypeExt;
 use std::os::unix::net::UnixStream as StdUnixStream;
 use std::process::ExitCode;
 
-use etc_mstack_common::{booted_os_release, mstack_v_dir};
+use etc_mstack_common::{booted_os_release, mstack_v_dir_in, root_with_default};
 use zlink::smol::unix::Stream;
 use zlink::{ReadyListener, Server, service};
 
@@ -67,9 +68,10 @@ impl NotifyService {
 }
 
 /// Copy the booted os-release into the versioned directory as the origin for
-/// `version`.
+/// `version`. Runs in the real system (not the initrd), so paths are below /
+/// rather than /sysroot.
 fn record(version: &str) -> Result<(), String> {
-    let dir = mstack_v_dir();
+    let dir = mstack_v_dir_in(&root_with_default("/"));
     fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let dest = dir.join(format!("origin-for_{version}.os-release"));
     let src = booted_os_release();
