@@ -16,7 +16,7 @@ rust-latest:
   tags:
     - VM
     - amd64
-  image: storage.kde.org/vm-images/kde-linux-builder
+  image: s3.kde.org/ci-vm-images/kde-linux-builder
   script:
     - cargo build
     - cargo test
