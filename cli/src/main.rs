@@ -14,8 +14,7 @@
 //! origin-for file for the current version, or the latest available one when
 //! that is missing) is forward-snapshotted to the current IMAGE_VERSION.mstack.
 //! If anything fails after the current mstack was created it is thrown away
-//! again, so no half-composed mstacks linger. Afterwards the current
-//! IMAGE_VERSION is written to /sysroot/var/lib/kde-linux/last-image-version.
+//! again, so no half-composed mstacks linger.
 //! systemd-vpick resolves versioned entries in the versioned directory.
 //!
 //! System locations can be overridden for testing via the environment:
@@ -50,10 +49,6 @@ fn sysroot_etc() -> PathBuf {
 
 fn mstack_v_dir() -> PathBuf {
     mstack_v_dir_in(&sysroot())
-}
-
-fn last_image_version_file() -> PathBuf {
-    sysroot().join("var/lib/kde-linux/last-image-version")
 }
 
 fn factory_etc() -> String {
@@ -416,27 +411,14 @@ fn forward(version: &str, latest: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
-/// Write the current image version as the last-image-version marker, no
-/// matter which path (migration, forwarding, no-op) was taken.
-fn write_last_image_version(version: &str) -> Result<(), String> {
-    let file = last_image_version_file();
-    if let Some(parent) = file.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
-    }
-    fs::write(&file, format!("{version}\n")).map_err(|e| format!("{}: {e}", file.display()))?;
-    println!("wrote {version} to {}", file.display());
-    Ok(())
-}
-
 fn process() -> Result<(), String> {
     let version = image_version()?;
     let latest = vpick_latest_version()?;
     if latest.is_some() {
-        forward(&version, latest.as_deref())?;
+        forward(&version, latest.as_deref())
     } else {
-        migrate(&version)?;
+        migrate(&version)
     }
-    write_last_image_version(&version)
 }
 
 fn usage() -> String {
