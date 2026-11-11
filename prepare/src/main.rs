@@ -17,10 +17,10 @@
 //! (see etc-mstack-prepare.socket/.service), so all logging goes to stderr.
 //! The varlink server is implemented with the zlink crate: the accepted
 //! socket is handed to a `zlink::Server` via a `ReadyListener`, which exits
-//! once the connection closes. For manual runs, set TARGET_IMAGE_VERSION in
-//! the environment instead of speaking varlink.
+//! once the connection closes. Like etc-mstack, it only runs in its intended
+//! context: when stdin is not the varlink socket (i.e. a manual run), it
+//! exits silently with code 1.
 
-use std::env;
 use std::fs;
 use std::os::fd::FromRawFd;
 use std::os::unix::fs::FileTypeExt;
@@ -85,12 +85,6 @@ fn record(version: &str) -> Result<(), String> {
 /// Serve varlink calls on the socket-activated stdin until the client hangs
 /// up.
 async fn serve() -> Result<(), String> {
-    let stdin = fs::metadata("/dev/stdin").map_err(|e| format!("/dev/stdin: {e}"))?;
-    if !stdin.file_type().is_socket() {
-        return Err(
-            "stdin is not a varlink socket; for manual runs set TARGET_IMAGE_VERSION".to_string(),
-        );
-    }
     // Safety: fd 0 is a valid open descriptor whose ownership we take over;
     // the process exits right after serving, nothing else uses or closes it.
     let stream = unsafe { StdUnixStream::from_raw_fd(0) };
@@ -104,17 +98,18 @@ async fn serve() -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-fn run() -> Result<(), String> {
-    if let Ok(version) = env::var("TARGET_IMAGE_VERSION") {
-        if !version.is_empty() {
-            return record(&version);
-        }
-    }
-    smol::block_on(serve())
+/// Whether we were socket-activated with the varlink socket on stdin.
+fn socket_activated() -> bool {
+    fs::metadata("/dev/stdin").is_ok_and(|meta| meta.file_type().is_socket())
 }
 
 fn main() -> ExitCode {
-    match run() {
+    // Only runs socket-activated as a sysupdate notify hook. Anywhere else
+    // (manual run): no-op, exit quietly with 1.
+    if !socket_activated() {
+        return ExitCode::FAILURE;
+    }
+    match smol::block_on(serve()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("etc-mstack-prepare: {e}");
