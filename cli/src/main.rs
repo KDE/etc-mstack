@@ -25,6 +25,7 @@
 
 use std::env;
 use std::fs;
+use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, ExitCode};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -256,6 +257,10 @@ fn sync_into_stack(src_root: &Path, dir: &Path, mnt: &Path) -> Result<(), String
                 std::os::unix::fs::symlink(&target, &dst)
                     .map_err(|e| format!("{} -> {}: {e}", dst.display(), target.display()))?;
             }
+            continue;
+        }
+
+        if file_type.is_socket() {
             continue;
         }
 
