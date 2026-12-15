@@ -259,18 +259,19 @@ fn sync_into_stack(src_root: &Path, dir: &Path, mnt: &Path) -> Result<(), String
             continue;
         }
 
-        if !file_type.is_file() {
-            return Err(format!("unsupported file type: {}", path.display()));
-        }
-
         let same = match fs::symlink_metadata(&dst) {
-            Ok(meta) if meta.is_file() => sha256(&path)? == sha256(&dst)?,
-            Ok(_) => {
-                remove_path(&dst)?;
-                false
+            Ok(meta) => {
+                if meta.is_file() {
+                    sha256(&path)? == sha256(&dst)?
+                } else {
+                    // The source and destination both exist but we have no way to compare them since they are not real files!
+                    // Should this become a problem in the future we'll need to revisit.
+                    return Err(format!("unsupported file type: {}", path.display()));
+                }
             }
-            Err(_) => false,
+            Err(_) => false, // does not exist at destination, let's copy
         };
+
         if !same {
             if let Some(parent) = dst.parent() {
                 fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
