@@ -276,8 +276,19 @@ fn sync_into_stack(src_root: &Path, dir: &Path, mnt: &Path) -> Result<(), String
             if let Some(parent) = dst.parent() {
                 fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
             }
-            fs::copy(&path, &dst)
-                .map_err(|e| format!("copy {} -> {}: {e}", path.display(), dst.display()))?;
+            let status = Command::new("cp")
+                .arg("--archive")
+                .arg(path.to_str().unwrap())
+                .arg(dst.to_str().unwrap())
+                .status()
+                .map_err(|e| format!("failed to execute cp: {e}"))?;
+            if !status.success() {
+                return Err(format!(
+                    "copy {} -> {} failed",
+                    path.display(),
+                    dst.display()
+                ));
+            }
         }
     }
     Ok(())
